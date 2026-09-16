@@ -133,20 +133,16 @@ TEST(comparison_less_than) {
         CHECK(b->op == BinaryOp::LessThan);
 }
 
-TEST(unary_minus_desugars_to_zero_minus_operand) {
+TEST(unary_minus_produces_unary_neg) {
     auto r = parse_src("-5");
     CHECK(!r.diag.has_errors());
     const tree::Expr& e = get_expr(r.prog, r.prog.exprs[0]);
-    const auto* sub = require_alt<tree::BinaryExpr>(e.value, "BinaryExpr");
-    if (sub == nullptr)
+    const auto* neg = require_alt<tree::UnaryExpr>(e.value, "UnaryExpr");
+    if (neg == nullptr)
         return;
-    CHECK(sub->op == BinaryOp::Sub);
-    const tree::Expr& lhs = get_expr(r.prog, sub->lhs);
-    const auto* zero = require_alt<tree::FloatLiteral>(lhs.value, "FloatLiteral");
-    if (zero != nullptr)
-        CHECK_EQ(zero->value, 0.0);
-    const tree::Expr& rhs = get_expr(r.prog, sub->rhs);
-    const auto* five = require_alt<tree::FloatLiteral>(rhs.value, "FloatLiteral");
+    CHECK(neg->op == tree::UnaryOp::Neg);
+    const tree::Expr& operand = get_expr(r.prog, neg->operand);
+    const auto* five = require_alt<tree::FloatLiteral>(operand.value, "FloatLiteral");
     if (five != nullptr)
         CHECK_EQ(five->value, 5.0);
 }
@@ -526,21 +522,21 @@ TEST(unary_minus_binds_tighter_than_multiplication) {
         require_alt<tree::BinaryExpr>(get_expr(r.prog, r.prog.exprs[0]).value, "BinaryExpr");
     if (mul == nullptr)
         return;
-    CHECK(mul->op == BinaryOp::Mul);
-    const auto* sub = require_alt<tree::BinaryExpr>(get_expr(r.prog, mul->lhs).value, "BinaryExpr");
-    if (sub != nullptr)
-        CHECK(sub->op == BinaryOp::Sub);
+    CHECK(mul->op == tree::BinaryOp::Mul);
+    const auto* neg = require_alt<tree::UnaryExpr>(get_expr(r.prog, mul->lhs).value, "UnaryExpr");
+    if (neg != nullptr)
+        CHECK(neg->op == tree::UnaryOp::Neg);
 }
 
 TEST(unary_minus_applies_to_entire_postfix_expression) {
     auto r = parse_src("-f(1)");
     CHECK(!r.diag.has_errors());
-    const auto* sub =
-        require_alt<tree::BinaryExpr>(get_expr(r.prog, r.prog.exprs[0]).value, "BinaryExpr");
-    if (sub == nullptr)
+    const auto* neg =
+        require_alt<tree::UnaryExpr>(get_expr(r.prog, r.prog.exprs[0]).value, "UnaryExpr");
+    if (neg == nullptr)
         return;
-    CHECK(sub->op == BinaryOp::Sub);
-    const auto* call = require_alt<tree::Call>(get_expr(r.prog, sub->rhs).value, "Call");
+    CHECK(neg->op == tree::UnaryOp::Neg);
+    const auto* call = require_alt<tree::Call>(get_expr(r.prog, neg->operand).value, "Call");
     CHECK(call != nullptr);
 }
 
@@ -548,17 +544,17 @@ TEST(chained_unary_minus_nests) {
     auto r = parse_src("---5");
     CHECK(!r.diag.has_errors());
     const auto* outer =
-        require_alt<tree::BinaryExpr>(get_expr(r.prog, r.prog.exprs[0]).value, "BinaryExpr");
+        require_alt<tree::UnaryExpr>(get_expr(r.prog, r.prog.exprs[0]).value, "UnaryExpr");
     CHECK(outer != nullptr);
     if (outer == nullptr)
         return;
-    CHECK(outer->op == BinaryOp::Sub);
+    CHECK(outer->op == tree::UnaryOp::Neg);
     const auto* middle =
-        require_alt<tree::BinaryExpr>(get_expr(r.prog, outer->rhs).value, "BinaryExpr");
+        require_alt<tree::UnaryExpr>(get_expr(r.prog, outer->operand).value, "UnaryExpr");
     CHECK(middle != nullptr);
     if (middle == nullptr)
         return;
-    CHECK(middle->op == BinaryOp::Sub);
+    CHECK(middle->op == tree::UnaryOp::Neg);
 }
 
 TEST(full_operator_precedence_chain) {

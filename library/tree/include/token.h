@@ -35,6 +35,7 @@ struct Token {
     Span span;
     double float_value = 0.0;
     std::string string_value;
+    bool bool_value = false;
 };
 
 std::string_view to_string(TokenType type) noexcept;

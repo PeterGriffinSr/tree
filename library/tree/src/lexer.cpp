@@ -257,7 +257,7 @@ private:
 
         if (it != keywords().end()) {
             t.type = it->second;
-            t.string_value = std::string(id);
+            t.bool_value = (id == "true");
         } else {
             t.type = tree::TokenType::Identifier;
             t.string_value = std::string(id);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -129,14 +130,12 @@ private:
     }
 
     void report_reopened_group_error(tree::NameId group_name, tree::Span first_span) {
-        std::string message;
         const std::string_view group_name_text = prog_.arena.name(group_name);
-        message.reserve(64 + (group_name_text.size() * 2));
-        message += "clauses of function '";
-        message += group_name_text;
-        message += "' must be adjacent; an earlier group for '";
-        message += group_name_text;
-        message += "' was already closed";
+
+        std::string message = std::format(
+            "clauses of function '{0}' must be adjacent; an earlier group for '{0}' was already "
+            "closed",
+            group_name_text);
 
         diag_.report(tree::Severity::Error, first_span, std::move(message));
     }
@@ -207,7 +206,6 @@ private:
 
             std::vector<tree::LambdaClause> clauses;
             tree::Span last_span = first_span;
-            const tree::Span target_span = group_target_span(prog_.exprs[i], first_span);
 
             const size_t j = collect_clause_group(i, group_name, clauses, last_span);
 
@@ -237,7 +235,7 @@ private:
                                                                std::move(clauses));
 
             const tree::PatternId lhs =
-                prog_.arena.make_pattern<tree::VarPattern>(target_span, group_name);
+                std::get<tree::Binding>(prog_.arena.get(prog_.exprs[i]).value).target;
 
             const tree::ExprId binding_id = prog_.arena.make_expr<tree::Binding>(span, lhs, multi);
 
@@ -372,12 +370,19 @@ private:
     }
 
     void synchronize(size_t failed_at) {
+        const int failed_line = tokens_[failed_at].span.end.line;
+
         if (pos_ <= failed_at) {
             advance();
         }
 
         while (!check(tree::TokenType::Eof)) {
-            if (check(tree::TokenType::Identifier)) {
+            if (peek().span.begin.line != failed_line) {
+                return;
+            }
+
+            if (check(tree::TokenType::RightParen) || check(tree::TokenType::Comma)) {
+                advance();
                 return;
             }
 
@@ -529,9 +534,7 @@ private:
                 prog_.arena.get(operand).span.end,
             };
 
-            const tree::ExprId zero = make_expr<tree::FloatLiteral>(start, 0.0);
-
-            return make_expr<tree::BinaryExpr>(span, tree::BinaryOp::Sub, zero, operand);
+            return make_expr<tree::UnaryExpr>(span, tree::UnaryOp::Neg, operand);
         }
 
         return parse_postfix();
@@ -560,7 +563,7 @@ private:
             error(peek().span, "function calls require exactly one parameter");
         }
 
-        const tree::ExprId arg = parse_unary();
+        const tree::ExprId arg = parse_expr();
 
         if (check(tree::TokenType::Comma)) {
             error(peek().span, "function calls require exactly one parameter");
@@ -588,7 +591,7 @@ private:
 
             case tree::TokenType::Bool:
                 advance();
-                return make_expr<tree::BoolLiteral>(t.span, t.string_value == "true");
+                return make_expr<tree::BoolLiteral>(t.span, t.bool_value);
 
             case tree::TokenType::Identifier:
                 advance();
@@ -631,7 +634,7 @@ private:
 
         const tree::Span span{start.begin, close.span.end};
 
-        if (!saw_comma && fields.size() == 1 && !fields[0].name.valid()) {
+        if (!saw_comma) {
             return fields[0].value;
         }
 

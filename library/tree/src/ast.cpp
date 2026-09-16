@@ -20,6 +20,14 @@ std::string child_prefix(const std::string& prefix, bool is_last) {
     return prefix + (is_last ? "   " : "│  ");
 }
 
+const char* unary_op_string(tree::UnaryOp op) {
+    switch (op) {
+        case tree::UnaryOp::Neg:
+            return "Neg";
+    }
+    return "?";
+}
+
 const char* binary_op_string(tree::BinaryOp op) {
     switch (op) {
         case tree::BinaryOp::Add:
@@ -68,7 +76,8 @@ void print_pattern_fields(const tree::Arena& arena,
     for (size_t i = 0; i < fields.size(); ++i) {
         const bool last = (i + 1 == fields.size());
         const auto& f = fields[i];
-        const std::string label = f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
+        const std::string label =
+            f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
 
         append_line(out, prefix, last, label);
         print_pattern(arena, f.pattern, out, child_prefix(prefix, last), true);
@@ -121,7 +130,8 @@ void print_expr_fields(const tree::Arena& arena,
     for (size_t i = 0; i < fields.size(); ++i) {
         const bool last = (i + 1 == fields.size());
         const auto& f = fields[i];
-        const std::string label = f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
+        const std::string label =
+            f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
 
         append_line(out, prefix, last, label);
         print_expr(arena, f.value, out, child_prefix(prefix, last), true);
@@ -176,6 +186,16 @@ void print_expr(const tree::Arena& arena,
 
             print_expr(arena, b.lhs, out, cp, false);
             print_expr(arena, b.rhs, out, cp, true);
+        },
+        [&](const tree::UnaryExpr& u) {
+            append_line(out,
+                        prefix,
+                        is_last,
+                        std::string("UnaryExpr(") + unary_op_string(u.op) + ")");
+
+            const std::string cp = child_prefix(prefix, is_last);
+
+            print_expr(arena, u.operand, out, cp, true);
         },
         [&](const tree::Lambda& l) {
             std::string label = "Lambda";
@@ -262,8 +282,9 @@ PatternId Arena::clone(const Arena& src, PatternId id) {
             fields.reserve(t.fields.size());
 
             std::ranges::transform(t.fields, std::back_inserter(fields), [&](const auto& f) {
-                return TuplePatternField{.name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
-                                            .pattern = clone(src, f.pattern)};
+                return TuplePatternField{
+                    .name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
+                    .pattern = clone(src, f.pattern)};
             });
 
             return make_pattern<TuplePattern>(p.span, std::move(fields));
@@ -292,8 +313,9 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
             fields.reserve(t.fields.size());
 
             std::ranges::transform(t.fields, std::back_inserter(fields), [&](const auto& f) {
-                return TupleExprField{.name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
-                                          .value = clone(src, f.value)};
+                return TupleExprField{
+                    .name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
+                    .value = clone(src, f.value)};
             });
 
             return make_expr<TupleExpr>(e.span, std::move(fields));
@@ -303,6 +325,9 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
         },
         [&](const BinaryExpr& b) {
             return make_expr<BinaryExpr>(e.span, b.op, clone(src, b.lhs), clone(src, b.rhs));
+        },
+        [&](const UnaryExpr& u) {
+            return make_expr<UnaryExpr>(e.span, u.op, clone(src, u.operand));
         },
         [&](const Lambda& l) {
             return make_expr<Lambda>(e.span,
@@ -321,9 +346,10 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
                 return LambdaClause{.param = clone(src, c.param), .body = clone(src, c.body)};
             });
 
-            return make_expr<MultiClauseLambda>(e.span,
-                                                m.name.valid() ? intern_name(src.name(m.name)) : NameId{},
-                                                std::move(clauses));
+            return make_expr<MultiClauseLambda>(
+                e.span,
+                m.name.valid() ? intern_name(src.name(m.name)) : NameId{},
+                std::move(clauses));
         });
 }
 

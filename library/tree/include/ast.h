@@ -114,6 +114,15 @@ enum class BinaryOp : uint8_t {
     LessThan
 };
 
+enum class UnaryOp : uint8_t {
+    Neg
+};
+
+struct UnaryExpr {
+    UnaryOp op{};
+    ExprId operand;
+};
+
 struct BinaryExpr {
     BinaryOp op{};
     ExprId lhs;
@@ -149,6 +158,7 @@ struct Expr {
                  TupleExpr,
                  Call,
                  BinaryExpr,
+                 UnaryExpr,
                  Lambda,
                  Binding,
                  MultiClauseLambda>
