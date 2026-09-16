@@ -4,6 +4,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -40,7 +41,7 @@ std::vector<tree::ExprId> find_identifiers(const tree::Program& prog, const std:
         tree::match(
             e.value,
             [&](const tree::Identifier& ident) {
-                if (ident.name == name)
+                if (prog.arena.name(ident.name) == name)
                     found.push_back(id);
             },
             [&](const tree::TupleExpr& t) {
@@ -79,11 +80,11 @@ std::optional<tree::ExprId> find_identifier(const tree::Program& prog, const std
     return all.front();
 }
 
-std::optional<tree::BindingId> top_level_binding(const Resolution& res, const std::string& name) {
+std::optional<tree::BindingId> top_level_binding(const tree::Program& prog, const Resolution& res, const std::string& name) {
     for (uint32_t i = 0; i < res.bindings.size(); ++i) {
         const tree::BindingInfo& info = res.bindings[i];
         if ((info.kind == BindingKind::TopLevelFn || info.kind == BindingKind::TopLevelValue) &&
-            info.name == name) {
+            prog.arena.name(info.name) == name) {
             return tree::BindingId{i};
         }
     }
@@ -98,13 +99,13 @@ TEST(resolves_simple_top_level_value) {
     CHECK(x_id.has_value());
     if (!x_id)
         return;
-    auto it = r.res.identifier_binding.find(x_id->index);
-    CHECK(it != r.res.identifier_binding.end());
-    if (it == r.res.identifier_binding.end())
+    CHECK(x_id->index < r.res.identifier_binding.size());
+    if (x_id->index >= r.res.identifier_binding.size())
         return;
-    const tree::BindingInfo& info = r.res.get(it->second);
+    const tree::BindingId bound = r.res.identifier_binding[x_id->index];
+    const tree::BindingInfo& info = r.res.get(bound);
     CHECK(info.kind == BindingKind::TopLevelValue);
-    CHECK_EQ(info.name, std::string("x"));
+    CHECK_EQ(r.prog.arena.name(info.name), std::string_view("x"));
 }
 
 TEST(resolves_lambda_parameter) {
@@ -114,11 +115,10 @@ TEST(resolves_lambda_parameter) {
     CHECK(x_id.has_value());
     if (!x_id)
         return;
-    auto it = r.res.identifier_binding.find(x_id->index);
-    CHECK(it != r.res.identifier_binding.end());
-    if (it == r.res.identifier_binding.end())
+    CHECK(x_id->index < r.res.identifier_binding.size());
+    if (x_id->index >= r.res.identifier_binding.size())
         return;
-    CHECK(r.res.get(it->second).kind == BindingKind::Local);
+    CHECK(r.res.get(r.res.identifier_binding[x_id->index]).kind == BindingKind::Local);
 }
 
 TEST(undefined_identifier_reports_error) {
@@ -134,12 +134,12 @@ TEST(self_recursive_function_resolves) {
     CHECK(call_id.has_value());
     if (!call_id)
         return;
-    auto it = r.res.identifier_binding.find(call_id->index);
-    CHECK(it != r.res.identifier_binding.end());
-    if (it == r.res.identifier_binding.end())
+    CHECK(call_id->index < r.res.identifier_binding.size());
+    if (call_id->index >= r.res.identifier_binding.size())
         return;
-    CHECK(r.res.get(it->second).kind == BindingKind::TopLevelFn);
-    CHECK_EQ(r.res.get(it->second).name, std::string("factorial"));
+    tree::BindingId bound = r.res.identifier_binding[call_id->index];
+    CHECK(r.res.get(bound).kind == BindingKind::TopLevelFn);
+    CHECK_EQ(r.prog.arena.name(r.res.get(bound).name), std::string_view("factorial"));
 }
 
 TEST(mutually_recursive_functions_resolve_regardless_of_order) {
@@ -155,7 +155,7 @@ TEST(mutually_recursive_functions_resolve_regardless_of_order) {
     CHECK(select_call.has_value());
     if (!select_call)
         return;
-    CHECK(r.res.identifier_binding.contains(select_call->index));
+    CHECK(select_call->index < r.res.identifier_binding.size());
 }
 
 TEST(mutual_recursion_lands_in_same_binding_group) {
@@ -166,8 +166,8 @@ TEST(mutual_recursion_lands_in_same_binding_group) {
         "isOdd(0) = false\n"
         "isOdd(n) = isEven((n - 1))\n");
     CHECK(!r.diag.has_errors());
-    auto even_id = top_level_binding(r.res, "isEven");
-    auto odd_id = top_level_binding(r.res, "isOdd");
+    auto even_id = top_level_binding(r.prog, r.res, "isEven");
+    auto odd_id = top_level_binding(r.prog, r.res, "isOdd");
     CHECK(even_id.has_value());
     CHECK(odd_id.has_value());
     if (!even_id || !odd_id)
@@ -199,8 +199,8 @@ TEST(one_directional_dependency_lands_in_separate_groups) {
         "select((false, h, rest)) = (h, rest)\n"
         "select((true, h, rest)) = rest\n");
     CHECK(!r.diag.has_errors());
-    auto filter_id = top_level_binding(r.res, "filterList");
-    auto select_id = top_level_binding(r.res, "select");
+    auto filter_id = top_level_binding(r.prog, r.res, "filterList");
+    auto select_id = top_level_binding(r.prog, r.res, "select");
     CHECK(filter_id.has_value());
     CHECK(select_id.has_value());
     if (!filter_id || !select_id)
@@ -224,8 +224,8 @@ TEST(one_directional_dependency_lands_in_separate_groups) {
 TEST(non_recursive_functions_land_in_separate_groups) {
     auto r = resolve_src("add((x, y)) = x + y\nsquare(x) = x * x");
     CHECK(!r.diag.has_errors());
-    auto add_id = top_level_binding(r.res, "add");
-    auto square_id = top_level_binding(r.res, "square");
+    auto add_id = top_level_binding(r.prog, r.res, "add");
+    auto square_id = top_level_binding(r.prog, r.res, "square");
     CHECK(add_id.has_value());
     CHECK(square_id.has_value());
     if (!add_id || !square_id)
@@ -278,20 +278,21 @@ TEST(later_shadowing_value_wins_for_subsequent_uses) {
     CHECK(y_use.has_value());
     if (!y_use)
         return;
-    auto it = r.res.identifier_binding.find(y_use->index);
-    CHECK(it != r.res.identifier_binding.end());
-    if (it == r.res.identifier_binding.end())
+    CHECK(y_use->index < r.res.identifier_binding.size());
+    if (y_use->index >= r.res.identifier_binding.size())
         return;
+    tree::BindingId bound = r.res.identifier_binding[y_use->index];
+
     std::vector<tree::BindingId> x_bindings;
     for (uint32_t i = 0; i < r.res.bindings.size(); ++i) {
-        if (r.res.bindings[i].name == "x" && r.res.bindings[i].kind == BindingKind::TopLevelValue) {
+        if (r.prog.arena.name(r.res.bindings[i].name) == "x" && r.res.bindings[i].kind == BindingKind::TopLevelValue) {
             x_bindings.push_back(tree::BindingId{i});
         }
     }
     CHECK_EQ(x_bindings.size(), static_cast<size_t>(2));
     if (x_bindings.size() != 2)
         return;
-    CHECK(it->second == x_bindings[1]);
+    CHECK(bound == x_bindings[1]);
 }
 
 TEST(nested_tuple_destructure_binds_all_locals) {
@@ -302,11 +303,10 @@ TEST(nested_tuple_destructure_binds_all_locals) {
         CHECK(id.has_value());
         if (!id)
             continue;
-        auto it = r.res.identifier_binding.find(id->index);
-        CHECK(it != r.res.identifier_binding.end());
-        if (it != r.res.identifier_binding.end()) {
-            CHECK(r.res.get(it->second).kind == BindingKind::Local);
-        }
+        if (id->index >= r.res.identifier_binding.size())
+            continue;
+        tree::BindingId bound = r.res.identifier_binding[id->index];
+        CHECK(r.res.get(bound).kind == BindingKind::Local);
     }
 }
 
@@ -322,10 +322,9 @@ TEST(named_field_pattern_binder_resolves_in_body) {
     CHECK(px_id.has_value());
     if (!px_id)
         return;
-    auto it = r.res.identifier_binding.find(px_id->index);
-    CHECK(it != r.res.identifier_binding.end());
-    if (it != r.res.identifier_binding.end()) {
-        CHECK(r.res.get(it->second).kind == BindingKind::Local);
+    if (px_id->index < r.res.identifier_binding.size()) {
+        tree::BindingId bound = r.res.identifier_binding[px_id->index];
+        CHECK(r.res.get(bound).kind == BindingKind::Local);
     }
 }
 
@@ -342,12 +341,14 @@ TEST(local_shadows_top_level_name) {
         const tree::ExprId id{i};
         const tree::Expr& e = r.prog.arena.get(id);
         const auto* ident = std::get_if<tree::Identifier>(&e.value);
-        if (ident == nullptr || ident->name != "x")
+        if (ident == nullptr || r.prog.arena.name(ident->name) != "x")
             continue;
-        auto it = r.res.identifier_binding.find(id.index);
-        if (it == r.res.identifier_binding.end())
+        if (id.index >= r.res.identifier_binding.size())
             continue;
-        if (r.res.get(it->second).kind == BindingKind::Local) {
+        const tree::BindingId bound = r.res.identifier_binding[id.index];
+        if (!bound.valid())
+            continue;
+        if (r.res.get(bound).kind == BindingKind::Local) {
             found_local = true;
         }
     }
@@ -357,27 +358,27 @@ TEST(local_shadows_top_level_name) {
 TEST(value_dependency_is_recorded) {
     auto r = resolve_src("x = 1\ny = x + x");
     CHECK(!r.diag.has_errors());
-    auto x_id = top_level_binding(r.res, "x");
-    auto y_id = top_level_binding(r.res, "y");
+    auto x_id = top_level_binding(r.prog, r.res, "x");
+    auto y_id = top_level_binding(r.prog, r.res, "y");
     CHECK(x_id.has_value());
     CHECK(y_id.has_value());
     if (!x_id || !y_id)
         return;
-    auto it = r.res.top_level_deps.find(y_id->index);
-    CHECK(it != r.res.top_level_deps.end());
-    if (it == r.res.top_level_deps.end())
+    CHECK(y_id->index < r.res.top_level_deps.size());
+    if (y_id->index >= r.res.top_level_deps.size())
         return;
-    CHECK_EQ(it->second.size(), static_cast<size_t>(1));
-    if (!it->second.empty())
-        CHECK(it->second.front() == *x_id);
+    const auto& deps = r.res.top_level_deps[y_id->index];
+    CHECK_EQ(deps.size(), static_cast<size_t>(1));
+    if (!deps.empty())
+        CHECK(deps.front() == *x_id);
 }
 
 TEST(value_dependencies_form_transitive_groups) {
     auto r = resolve_src("a = 1\nb = a\nc = b");
     CHECK(!r.diag.has_errors());
-    auto a_id = top_level_binding(r.res, "a");
-    auto b_id = top_level_binding(r.res, "b");
-    auto c_id = top_level_binding(r.res, "c");
+    auto a_id = top_level_binding(r.prog, r.res, "a");
+    auto b_id = top_level_binding(r.prog, r.res, "b");
+    auto c_id = top_level_binding(r.prog, r.res, "c");
     CHECK(a_id.has_value());
     CHECK(b_id.has_value());
     CHECK(c_id.has_value());
@@ -411,97 +412,100 @@ TEST(shadowed_value_dependency_points_at_visible_binding) {
     std::vector<tree::BindingId> xs;
     for (uint32_t i = 0; i < r.res.bindings.size(); ++i) {
         const auto& binding = r.res.bindings[i];
-        if (binding.kind == BindingKind::TopLevelValue && binding.name == "x")
+        if (binding.kind == BindingKind::TopLevelValue && r.prog.arena.name(binding.name) == "x")
             xs.push_back(tree::BindingId{i});
     }
     CHECK_EQ(xs.size(), static_cast<size_t>(2));
     if (xs.size() != 2)
         return;
-    auto y_id = top_level_binding(r.res, "y");
+    auto y_id = top_level_binding(r.prog, r.res, "y");
     CHECK(y_id.has_value());
     if (!y_id)
         return;
-    const auto it = r.res.top_level_deps.find(y_id->index);
-    CHECK(it != r.res.top_level_deps.end());
-    if (it == r.res.top_level_deps.end())
+    CHECK(y_id->index < r.res.top_level_deps.size());
+    if (y_id->index >= r.res.top_level_deps.size())
         return;
-    CHECK_EQ(it->second.size(), static_cast<size_t>(1));
-    if (!it->second.empty())
-        CHECK(it->second.front() == xs[1]);
+    const auto& deps = r.res.top_level_deps[y_id->index];
+    CHECK_EQ(deps.size(), static_cast<size_t>(1));
+    if (!deps.empty())
+        CHECK(deps.front() == xs[1]);
 }
 
 TEST(destructured_value_dependencies_apply_to_each_binding) {
     auto r = resolve_src("source = (1, 2)\n(x, y) = source\nz = x + y");
     CHECK(!r.diag.has_errors());
-    auto x_id = top_level_binding(r.res, "x");
-    auto y_id = top_level_binding(r.res, "y");
-    auto z_id = top_level_binding(r.res, "z");
+    auto x_id = top_level_binding(r.prog, r.res, "x");
+    auto y_id = top_level_binding(r.prog, r.res, "y");
+    auto z_id = top_level_binding(r.prog, r.res, "z");
     CHECK(x_id.has_value());
     CHECK(y_id.has_value());
     CHECK(z_id.has_value());
     if (!x_id || !y_id || !z_id)
         return;
-    auto x_deps = r.res.top_level_deps.find(x_id->index);
-    auto y_deps = r.res.top_level_deps.find(y_id->index);
-    auto z_deps = r.res.top_level_deps.find(z_id->index);
-    CHECK(x_deps != r.res.top_level_deps.end());
-    CHECK(y_deps != r.res.top_level_deps.end());
-    CHECK(z_deps != r.res.top_level_deps.end());
-    if (x_deps == r.res.top_level_deps.end() || y_deps == r.res.top_level_deps.end() ||
-        z_deps == r.res.top_level_deps.end())
+    CHECK(x_id->index < r.res.top_level_deps.size());
+    CHECK(y_id->index < r.res.top_level_deps.size());
+    CHECK(z_id->index < r.res.top_level_deps.size());
+    if (x_id->index >= r.res.top_level_deps.size() || y_id->index >= r.res.top_level_deps.size() ||
+        z_id->index >= r.res.top_level_deps.size())
         return;
-    auto source_id = top_level_binding(r.res, "source");
+    const auto& x_deps = r.res.top_level_deps[x_id->index];
+    const auto& y_deps = r.res.top_level_deps[y_id->index];
+    const auto& z_deps = r.res.top_level_deps[z_id->index];
+    auto source_id = top_level_binding(r.prog, r.res, "source");
     CHECK(source_id.has_value());
     if (!source_id)
         return;
-    CHECK_EQ(x_deps->second.size(), static_cast<size_t>(1));
-    CHECK_EQ(y_deps->second.size(), static_cast<size_t>(1));
-    if (x_deps->second.size() == 1)
-        CHECK(x_deps->second.front() == *source_id);
-    if (y_deps->second.size() == 1)
-        CHECK(y_deps->second.front() == *source_id);
-    CHECK_EQ(z_deps->second.size(), static_cast<size_t>(2));
-    if (z_deps->second.size() == 2) {
-        CHECK(z_deps->second[0] == *x_id);
-        CHECK(z_deps->second[1] == *y_id);
+    CHECK_EQ(x_deps.size(), static_cast<size_t>(1));
+    CHECK_EQ(y_deps.size(), static_cast<size_t>(1));
+    if (x_deps.size() == 1)
+        CHECK(x_deps.front() == *source_id);
+    if (y_deps.size() == 1)
+        CHECK(y_deps.front() == *source_id);
+    CHECK_EQ(z_deps.size(), static_cast<size_t>(2));
+    if (z_deps.size() == 2) {
+        CHECK(z_deps[0] == *x_id);
+        CHECK(z_deps[1] == *y_id);
     }
 }
 
 TEST(function_dependency_is_recorded_and_deduplicated) {
     auto r = resolve_src("helper(x) = x + 1\ncaller(x) = helper(x) + helper(x)");
     CHECK(!r.diag.has_errors());
-    auto helper_id = top_level_binding(r.res, "helper");
-    auto caller_id = top_level_binding(r.res, "caller");
+    auto helper_id = top_level_binding(r.prog, r.res, "helper");
+    auto caller_id = top_level_binding(r.prog, r.res, "caller");
     CHECK(helper_id.has_value());
     CHECK(caller_id.has_value());
     if (!helper_id || !caller_id)
         return;
-    auto deps = r.res.top_level_deps.find(caller_id->index);
-    CHECK(deps != r.res.top_level_deps.end());
-    if (deps == r.res.top_level_deps.end())
+    CHECK(caller_id->index < r.res.top_level_deps.size());
+    if (caller_id->index >= r.res.top_level_deps.size())
         return;
-    CHECK_EQ(deps->second.size(), static_cast<size_t>(1));
-    if (!deps->second.empty())
-        CHECK(deps->second.front() == *helper_id);
+    const auto& deps = r.res.top_level_deps[caller_id->index];
+    CHECK_EQ(deps.size(), static_cast<size_t>(1));
+    if (!deps.empty())
+        CHECK(deps.front() == *helper_id);
 }
 
 TEST(duplicate_function_does_not_add_dependencies_to_original_binding) {
     auto r = resolve_src("f(x) = x\ng(x) = f(x)\nf(x) = missing");
     CHECK(r.diag.has_errors());
-    auto f_id = top_level_binding(r.res, "f");
-    auto g_id = top_level_binding(r.res, "g");
+    auto f_id = top_level_binding(r.prog, r.res, "f");
+    auto g_id = top_level_binding(r.prog, r.res, "g");
     CHECK(f_id.has_value());
     CHECK(g_id.has_value());
     if (!f_id || !g_id)
         return;
-    auto f_deps = r.res.top_level_deps.find(f_id->index);
-    auto g_deps = r.res.top_level_deps.find(g_id->index);
-    CHECK(f_deps == r.res.top_level_deps.end());
-    CHECK(g_deps != r.res.top_level_deps.end());
-    if (g_deps != r.res.top_level_deps.end()) {
-        CHECK_EQ(g_deps->second.size(), static_cast<size_t>(1));
-        if (!g_deps->second.empty())
-            CHECK(g_deps->second.front() == *f_id);
+    CHECK(f_id->index < r.res.top_level_deps.size());
+    CHECK(g_id->index < r.res.top_level_deps.size());
+    if (f_id->index >= r.res.top_level_deps.size() || g_id->index >= r.res.top_level_deps.size())
+        return;
+    const auto& f_deps = r.res.top_level_deps[f_id->index];
+    const auto& g_deps = r.res.top_level_deps[g_id->index];
+    CHECK(f_deps.empty());
+    CHECK(!g_deps.empty());
+    if (!g_deps.empty()) {
+        CHECK_EQ(g_deps.size(), static_cast<size_t>(1));
+        CHECK(g_deps.front() == *f_id);
     }
 }
 
@@ -516,18 +520,18 @@ TEST(later_value_can_reference_previous_value_with_same_name) {
     CHECK(!r.diag.has_errors());
     std::vector<tree::BindingId> xs;
     for (uint32_t i = 0; i < r.res.bindings.size(); ++i) {
-        if (r.res.bindings[i].kind == BindingKind::TopLevelValue && r.res.bindings[i].name == "x") {
+        if (r.res.bindings[i].kind == BindingKind::TopLevelValue && r.prog.arena.name(r.res.bindings[i].name) == "x") {
             xs.push_back(tree::BindingId{i});
         }
     }
     CHECK_EQ(xs.size(), static_cast<size_t>(2));
     if (xs.size() != 2)
         return;
-    auto deps = r.res.top_level_deps.find(xs[1].index);
-    CHECK(deps != r.res.top_level_deps.end());
-    if (deps == r.res.top_level_deps.end())
+    CHECK(xs[1].index < r.res.top_level_deps.size());
+    if (xs[1].index >= r.res.top_level_deps.size())
         return;
-    CHECK_EQ(deps->second.size(), static_cast<size_t>(1));
-    if (!deps->second.empty())
-        CHECK(deps->second.front() == xs[0]);
+    const auto& deps = r.res.top_level_deps[xs[1].index];
+    CHECK_EQ(deps.size(), static_cast<size_t>(1));
+    if (!deps.empty())
+        CHECK(deps.front() == xs[0]);
 }

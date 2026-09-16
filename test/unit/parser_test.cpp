@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "framework.h"
 #include "lexer.h"
 #include "token.h"
+
 using tree::BinaryOp;
 using tree::DiagnosticEngine;
 using tree::Severity;
@@ -73,7 +75,7 @@ TEST(parses_bare_identifier) {
     const tree::Expr& e = get_expr(r.prog, r.prog.exprs[0]);
     const auto* id = require_alt<tree::Identifier>(e.value, "Identifier");
     if (id != nullptr)
-        CHECK_EQ(id->name, std::string("foo"));
+        CHECK_EQ(r.prog.arena.name(id->name), std::string_view("foo"));
 }
 
 TEST(multiplicative_binds_tighter_than_additive) {
@@ -173,8 +175,8 @@ TEST(two_element_tuple_construction) {
     if (tup == nullptr)
         return;
     CHECK_EQ(tup->fields.size(), static_cast<size_t>(2));
-    CHECK(!tup->fields[0].name.has_value());
-    CHECK(!tup->fields[1].name.has_value());
+    CHECK(!tup->fields[0].name.valid());
+    CHECK(!tup->fields[1].name.valid());
 }
 
 TEST(trailing_comma_free_single_element_still_unwraps) {
@@ -191,12 +193,12 @@ TEST(named_tuple_fields) {
     if (tup == nullptr)
         return;
     CHECK_EQ(tup->fields.size(), static_cast<size_t>(2));
-    CHECK(tup->fields[0].name.has_value());
+    CHECK(tup->fields[0].name.valid());
     if (tup->fields[0].name)
-        CHECK_EQ(*tup->fields[0].name, std::string("x"));
-    CHECK(tup->fields[1].name.has_value());
+        CHECK_EQ(r.prog.arena.name(tup->fields[0].name), std::string_view("x"));
+    CHECK(tup->fields[1].name.valid());
     if (tup->fields[1].name)
-        CHECK_EQ(*tup->fields[1].name, std::string("y"));
+        CHECK_EQ(r.prog.arena.name(tup->fields[1].name), std::string_view("y"));
 }
 
 TEST(function_call_with_tuple_arg) {
@@ -209,7 +211,7 @@ TEST(function_call_with_tuple_arg) {
     const tree::Expr& callee = get_expr(r.prog, call->callee);
     const auto* id = require_alt<tree::Identifier>(callee.value, "Identifier");
     if (id != nullptr)
-        CHECK_EQ(id->name, std::string("add"));
+        CHECK_EQ(r.prog.arena.name(id->name), std::string_view("add"));
     const tree::Expr& arg = get_expr(r.prog, call->arg);
     const auto* tuple = require_alt<tree::TupleExpr>(arg.value, "TupleExpr");
     if (tuple == nullptr)
@@ -258,7 +260,7 @@ TEST(lambda_single_param) {
     const auto* p =
         require_alt<tree::VarPattern>(get_pattern(r.prog, lam->param).value, "VarPattern");
     if (p != nullptr)
-        CHECK_EQ(p->name, std::string("x"));
+        CHECK_EQ(r.prog.arena.name(p->name), std::string_view("x"));
 }
 
 TEST(lambda_multiple_params_in_parens) {
@@ -287,7 +289,7 @@ TEST(simple_Binding_to_var_pattern) {
     const auto* pat =
         require_alt<tree::VarPattern>(get_pattern(r.prog, assign->target).value, "VarPattern");
     if (pat != nullptr)
-        CHECK_EQ(pat->name, std::string("x"));
+        CHECK_EQ(r.prog.arena.name(pat->name), std::string_view("x"));
 }
 
 TEST(tuple_destructuring_Binding) {
@@ -324,7 +326,7 @@ TEST(wildcard_and_var_patterns_in_tuple_destructure) {
         require_alt<tree::VarPattern>(get_pattern(r.prog, pat->fields[2].pattern).value,
                                       "VarPattern");
     if (third != nullptr)
-        CHECK_EQ(third->name, std::string("third"));
+        CHECK_EQ(r.prog.arena.name(third->name), std::string_view("third"));
 }
 
 TEST(named_field_pattern_with_catchall_wildcard) {
@@ -339,15 +341,15 @@ TEST(named_field_pattern_with_catchall_wildcard) {
     if (pat == nullptr)
         return;
     CHECK_EQ(pat->fields.size(), static_cast<size_t>(2));
-    CHECK(pat->fields[0].name.has_value());
+    CHECK(pat->fields[0].name.valid());
     if (pat->fields[0].name)
-        CHECK_EQ(*pat->fields[0].name, std::string("x"));
+        CHECK_EQ(r.prog.arena.name(pat->fields[0].name), std::string_view("x"));
     const auto* px =
         require_alt<tree::VarPattern>(get_pattern(r.prog, pat->fields[0].pattern).value,
                                       "VarPattern");
     if (px != nullptr)
-        CHECK_EQ(px->name, std::string("px"));
-    CHECK(!pat->fields[1].name.has_value());
+        CHECK_EQ(r.prog.arena.name(px->name), std::string_view("px"));
+    CHECK(!pat->fields[1].name.valid());
     require_alt<tree::WildcardPattern>(get_pattern(r.prog, pat->fields[1].pattern).value,
                                        "WildcardPattern");
 }
@@ -363,12 +365,12 @@ TEST(function_clause_with_tuple_param_pattern) {
     const auto* target =
         require_alt<tree::VarPattern>(get_pattern(r.prog, assign->target).value, "VarPattern");
     if (target != nullptr)
-        CHECK_EQ(target->name, std::string("add"));
+        CHECK_EQ(r.prog.arena.name(target->name), std::string_view("add"));
     const auto* lambda = require_alt<tree::Lambda>(get_expr(r.prog, assign->value).value, "Lambda");
     if (lambda == nullptr)
         return;
-    CHECK(lambda->name.has_value());
-    CHECK_EQ(*lambda->name, std::string("add"));
+    CHECK(lambda->name.valid());
+    CHECK_EQ(r.prog.arena.name(lambda->name), std::string_view("add"));
     const auto* tup_pat =
         require_alt<tree::TuplePattern>(get_pattern(r.prog, lambda->param).value, "TuplePattern");
     if (tup_pat != nullptr)
@@ -387,12 +389,12 @@ TEST(function_clause_with_literal_pattern) {
     const auto* target =
         require_alt<tree::VarPattern>(get_pattern(r.prog, assign->target).value, "VarPattern");
     if (target != nullptr)
-        CHECK_EQ(target->name, std::string("factorial"));
+        CHECK_EQ(r.prog.arena.name(target->name), std::string_view("factorial"));
     const auto* lambda = require_alt<tree::Lambda>(get_expr(r.prog, assign->value).value, "Lambda");
     if (lambda == nullptr)
         return;
-    CHECK(lambda->name.has_value());
-    CHECK_EQ(*lambda->name, std::string("factorial"));
+    CHECK(lambda->name.valid());
+    CHECK_EQ(r.prog.arena.name(lambda->name), std::string_view("factorial"));
     const auto* lit_pat =
         require_alt<tree::FloatPattern>(get_pattern(r.prog, lambda->param).value, "FloatPattern");
     if (lit_pat != nullptr)
@@ -410,12 +412,12 @@ TEST(function_clause_with_nested_tuple_pattern) {
     const auto* target =
         require_alt<tree::VarPattern>(get_pattern(r.prog, assign->target).value, "VarPattern");
     if (target != nullptr)
-        CHECK_EQ(target->name, std::string("fibAcc"));
+        CHECK_EQ(r.prog.arena.name(target->name), std::string_view("fibAcc"));
     const auto* lambda = require_alt<tree::Lambda>(get_expr(r.prog, assign->value).value, "Lambda");
     if (lambda == nullptr)
         return;
-    CHECK(lambda->name.has_value());
-    CHECK_EQ(*lambda->name, std::string("fibAcc"));
+    CHECK(lambda->name.valid());
+    CHECK_EQ(r.prog.arena.name(lambda->name), std::string_view("fibAcc"));
     const auto* tup_pat =
         require_alt<tree::TuplePattern>(get_pattern(r.prog, lambda->param).value, "TuplePattern");
     if (tup_pat == nullptr)
@@ -459,7 +461,7 @@ TEST(parse_error_does_not_stop_subsequent_statements) {
     for (const tree::ExprId id : r.prog.exprs) {
         const tree::Expr& e = get_expr(r.prog, id);
         if (const auto* ident = std::get_if<tree::Identifier>(&e.value)) {
-            if (ident->name == "foo") {
+            if (r.prog.arena.name(ident->name) == "foo") {
                 found_foo = true;
             }
         }
@@ -479,18 +481,18 @@ TEST(deep_nested_named_tuple_destructure) {
     if (pat == nullptr)
         return;
     CHECK_EQ(pat->fields.size(), static_cast<size_t>(3));
-    CHECK(pat->fields[0].name.has_value());
+    CHECK(pat->fields[0].name.valid());
     if (pat->fields[0].name)
-        CHECK_EQ(*pat->fields[0].name, std::string("name"));
-    CHECK(pat->fields[1].name.has_value());
+        CHECK_EQ(r.prog.arena.name(pat->fields[0].name), std::string_view("name"));
+    CHECK(pat->fields[1].name.valid());
     if (pat->fields[1].name)
-        CHECK_EQ(*pat->fields[1].name, std::string("address"));
+        CHECK_EQ(r.prog.arena.name(pat->fields[1].name), std::string_view("address"));
     const auto* nested =
         require_alt<tree::TuplePattern>(get_pattern(r.prog, pat->fields[1].pattern).value,
                                         "TuplePattern");
     if (nested != nullptr)
         CHECK_EQ(nested->fields.size(), static_cast<size_t>(2));
-    CHECK(!pat->fields[2].name.has_value());
+    CHECK(!pat->fields[2].name.valid());
     require_alt<tree::WildcardPattern>(get_pattern(r.prog, pat->fields[2].pattern).value,
                                        "WildcardPattern");
 }
@@ -505,12 +507,12 @@ TEST(recursive_style_clause_sum_list) {
     const auto* target =
         require_alt<tree::VarPattern>(get_pattern(r.prog, assign->target).value, "VarPattern");
     if (target != nullptr)
-        CHECK_EQ(target->name, std::string("sumList"));
+        CHECK_EQ(r.prog.arena.name(target->name), std::string_view("sumList"));
     const auto* lambda = require_alt<tree::Lambda>(get_expr(r.prog, assign->value).value, "Lambda");
     if (lambda == nullptr)
         return;
-    CHECK(lambda->name.has_value());
-    CHECK_EQ(*lambda->name, std::string("sumList"));
+    CHECK(lambda->name.valid());
+    CHECK_EQ(r.prog.arena.name(lambda->name), std::string_view("sumList"));
     const tree::Expr& body = get_expr(r.prog, lambda->body);
     const auto* add = require_alt<tree::BinaryExpr>(body.value, "BinaryExpr");
     if (add != nullptr)

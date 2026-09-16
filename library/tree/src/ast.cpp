@@ -68,7 +68,7 @@ void print_pattern_fields(const tree::Arena& arena,
     for (size_t i = 0; i < fields.size(); ++i) {
         const bool last = (i + 1 == fields.size());
         const auto& f = fields[i];
-        const std::string label = f.name.has_value() ? (*f.name + ":") : "field";
+        const std::string label = f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
 
         append_line(out, prefix, last, label);
         print_pattern(arena, f.pattern, out, child_prefix(prefix, last), true);
@@ -88,7 +88,7 @@ void print_pattern(const tree::Arena& arena,
             append_line(out, prefix, is_last, "_");
         },
         [&](const tree::VarPattern& v) {
-            append_line(out, prefix, is_last, "Var(" + v.name + ")");
+            append_line(out, prefix, is_last, "Var(" + std::string(arena.name(v.name)) + ")");
         },
         [&](const tree::FloatPattern& f) {
             append_line(out, prefix, is_last, "Float(" + format_number(f.value) + ")");
@@ -121,7 +121,7 @@ void print_expr_fields(const tree::Arena& arena,
     for (size_t i = 0; i < fields.size(); ++i) {
         const bool last = (i + 1 == fields.size());
         const auto& f = fields[i];
-        const std::string label = f.name.has_value() ? (*f.name + ":") : "field";
+        const std::string label = f.name.valid() ? (std::string(arena.name(f.name)) + ":") : "field";
 
         append_line(out, prefix, last, label);
         print_expr(arena, f.value, out, child_prefix(prefix, last), true);
@@ -150,7 +150,7 @@ void print_expr(const tree::Arena& arena,
                         std::string("Bool(") + (b.value ? "true" : "false") + ")");
         },
         [&](const tree::Identifier& i) {
-            append_line(out, prefix, is_last, "Ident(" + i.name + ")");
+            append_line(out, prefix, is_last, "Ident(" + std::string(arena.name(i.name)) + ")");
         },
         [&](const tree::TupleExpr& t) {
             append_line(out, prefix, is_last, "Tuple");
@@ -180,8 +180,8 @@ void print_expr(const tree::Arena& arena,
         [&](const tree::Lambda& l) {
             std::string label = "Lambda";
 
-            if (l.name.has_value()) {
-                label += "(" + *l.name + ")";
+            if (l.name.valid()) {
+                label += "(" + std::string(arena.name(l.name)) + ")";
             }
 
             append_line(out, prefix, is_last, label);
@@ -206,8 +206,8 @@ void print_expr(const tree::Arena& arena,
         [&](const tree::MultiClauseLambda& m) {
             std::string label = "MultiClauseLambda";
 
-            if (m.name.has_value()) {
-                label += "(" + *m.name + ")";
+            if (m.name.valid()) {
+                label += "(" + std::string(arena.name(m.name)) + ")";
             }
 
             append_line(out, prefix, is_last, label);
@@ -246,7 +246,7 @@ PatternId Arena::clone(const Arena& src, PatternId id) {
             return make_pattern<WildcardPattern>(p.span);
         },
         [&](const VarPattern& v) {
-            return make_pattern<VarPattern>(p.span, v.name);
+            return make_pattern<VarPattern>(p.span, intern_name(src.name(v.name)));
         },
         [&](const FloatPattern& f) {
             return make_pattern<FloatPattern>(p.span, f.value);
@@ -262,7 +262,8 @@ PatternId Arena::clone(const Arena& src, PatternId id) {
             fields.reserve(t.fields.size());
 
             std::ranges::transform(t.fields, std::back_inserter(fields), [&](const auto& f) {
-                return TuplePatternField{.name = f.name, .pattern = clone(src, f.pattern)};
+                return TuplePatternField{.name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
+                                            .pattern = clone(src, f.pattern)};
             });
 
             return make_pattern<TuplePattern>(p.span, std::move(fields));
@@ -284,14 +285,15 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
             return make_expr<BoolLiteral>(e.span, b.value);
         },
         [&](const Identifier& i) {
-            return make_expr<Identifier>(e.span, i.name);
+            return make_expr<Identifier>(e.span, intern_name(src.name(i.name)));
         },
         [&](const TupleExpr& t) {
             std::vector<TupleExprField> fields;
             fields.reserve(t.fields.size());
 
             std::ranges::transform(t.fields, std::back_inserter(fields), [&](const auto& f) {
-                return TupleExprField{.name = f.name, .value = clone(src, f.value)};
+                return TupleExprField{.name = f.name.valid() ? intern_name(src.name(f.name)) : NameId{},
+                                          .value = clone(src, f.value)};
             });
 
             return make_expr<TupleExpr>(e.span, std::move(fields));
@@ -304,7 +306,7 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
         },
         [&](const Lambda& l) {
             return make_expr<Lambda>(e.span,
-                                     std::optional<std::string>(l.name),
+                                     l.name.valid() ? intern_name(src.name(l.name)) : NameId{},
                                      clone(src, l.param),
                                      clone(src, l.body));
         },
@@ -320,7 +322,7 @@ ExprId Arena::clone(const Arena& src, ExprId id) {
             });
 
             return make_expr<MultiClauseLambda>(e.span,
-                                                std::optional<std::string>(m.name),
+                                                m.name.valid() ? intern_name(src.name(m.name)) : NameId{},
                                                 std::move(clauses));
         });
 }

@@ -1,5 +1,6 @@
 add_executable(tests
     unit/lexer_test.cpp
+    unit/name_test.cpp
     unit/parser_test.cpp
     unit/resolver_test.cpp
     main.cpp)

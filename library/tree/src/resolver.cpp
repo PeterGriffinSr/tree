@@ -11,8 +11,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -23,18 +21,36 @@
 
 namespace {
 struct Scope {
-    std::unordered_map<std::string, tree::BindingId> locals;
+    std::vector<std::pair<tree::NameId, tree::BindingId>> locals;
     Scope* parent = nullptr;
 
-    [[nodiscard]] std::optional<tree::BindingId> lookup(const std::string& name) const {
+    [[nodiscard]] std::optional<tree::BindingId> lookup(tree::NameId name) const {
         for (const Scope* scope = this; scope != nullptr; scope = scope->parent) {
-            const auto it = scope->locals.find(name);
-            if (it != scope->locals.end()) {
+            const auto it = std::ranges::find_if(scope->locals | std::views::reverse,
+                                                 [name](const auto& local) {
+                                                     return local.first == name;
+                                                 });
+
+            if (it != scope->locals.rend()) {
                 return it->second;
             }
         }
 
         return std::nullopt;
+    }
+
+    void bind(tree::NameId name, tree::BindingId binding) {
+        const auto it =
+            std::ranges::find_if(locals | std::views::reverse, [name](const auto& local) {
+                return local.first == name;
+            });
+
+        if (it != locals.rend()) {
+            it->second = binding;
+            return;
+        }
+
+        locals.emplace_back(name, binding);
     }
 };
 
@@ -43,7 +59,15 @@ public:
     Resolver(const tree::Program& program, tree::DiagnosticEngine& diag)
         : program_(program)
         , arena_(program.arena)
-        , diag_(diag) {}
+        , diag_(diag) {
+        top_level_expr_bindings_.assign(arena_.expr_count(), tree::BindingId{});
+        pending_pattern_bindings_.assign(arena_.pattern_count(), tree::BindingId{});
+        resolution_.identifier_binding.assign(arena_.expr_count(), tree::BindingId{});
+        resolution_.pattern_binding.assign(arena_.pattern_count(), tree::BindingId{});
+        top_level_.assign(arena_.names().size(), tree::BindingId{});
+        resolution_.top_level_deps.clear();
+        resolution_.top_level_deps.reserve(arena_.expr_count());
+    }
 
     tree::Resolution run() {
         collect_top_level_functions();
@@ -58,13 +82,12 @@ private:
     const tree::Arena& arena_;
     tree::DiagnosticEngine& diag_;
     tree::Resolution resolution_;
-    std::unordered_map<std::string, tree::BindingId> top_level_;
-    std::unordered_map<uint32_t, std::unordered_set<uint32_t>> dependency_sets_;
-    std::unordered_map<uint32_t, tree::BindingId> top_level_expr_bindings_;
-    std::unordered_map<uint32_t, tree::BindingId> pending_pattern_bindings_;
+    std::vector<tree::BindingId> top_level_;
+    std::vector<tree::BindingId> top_level_expr_bindings_;
+    std::vector<tree::BindingId> pending_pattern_bindings_;
 
     tree::BindingId add_binding(tree::BindingKind kind,
-                                std::string name,
+                                tree::NameId name,
                                 tree::Span span,
                                 tree::ExprId top_level_expr = {}) {
         if (resolution_.bindings.size() >=
@@ -73,10 +96,10 @@ private:
         }
         const tree::BindingId id{static_cast<uint32_t>(resolution_.bindings.size())};
         resolution_.bindings.push_back(tree::BindingInfo{.kind = kind,
-                                                         .name = std::move(name),
+                                                         .name = name,
                                                          .span = span,
                                                          .top_level_expr = top_level_expr});
-
+        resolution_.top_level_deps.emplace_back();
         return id;
     }
 
@@ -87,7 +110,7 @@ private:
                std::holds_alternative<tree::MultiClauseLambda>(expr.value);
     }
 
-    [[nodiscard]] std::optional<std::string> function_name(tree::ExprId id) const {
+    [[nodiscard]] std::optional<tree::NameId> function_name(tree::ExprId id) const {
         const tree::Expr& expr = arena_.get(id);
         const auto* binding = std::get_if<tree::Binding>(&expr.value);
         if (binding == nullptr || !is_function_value(binding->value)) {
@@ -102,21 +125,21 @@ private:
 
         return tree::match(
             value.value,
-            [&](const tree::Lambda& lambda) -> std::optional<std::string> {
-                if (!lambda.name || *lambda.name != variable->name) {
+            [&](const tree::Lambda& lambda) -> std::optional<tree::NameId> {
+                if (!lambda.name.valid() || lambda.name != variable->name) {
                     return std::nullopt;
                 }
 
                 return variable->name;
             },
-            [&](const tree::MultiClauseLambda& lambda) -> std::optional<std::string> {
-                if (!lambda.name || *lambda.name != variable->name) {
+            [&](const tree::MultiClauseLambda& lambda) -> std::optional<tree::NameId> {
+                if (!lambda.name.valid() || lambda.name != variable->name) {
                     return std::nullopt;
                 }
 
                 return variable->name;
             },
-            [&](const auto&) -> std::optional<std::string> {
+            [&](const auto&) -> std::optional<tree::NameId> {
                 return std::nullopt;
             });
     }
@@ -134,18 +157,18 @@ private:
         }
     }
 
-    void register_function(const std::string& name, tree::Span span, tree::ExprId owner_expr) {
-        if (top_level_.contains(name)) {
+    void register_function(tree::NameId name, tree::Span span, tree::ExprId owner_expr) {
+        if (name.valid() && top_level_[name.index].valid()) {
             diag_.report(tree::Severity::Error,
                          span,
-                         "duplicate top-level function '" + name + "'");
+                         "duplicate top-level function '" + std::string(arena_.name(name)) + "'");
 
             return;
         }
         const tree::BindingId id =
             add_binding(tree::BindingKind::TopLevelFn, name, span, owner_expr);
-        top_level_.emplace(name, id);
-        top_level_expr_bindings_.emplace(owner_expr.index, id);
+        top_level_[name.index] = id;
+        top_level_expr_bindings_[owner_expr.index] = id;
     }
 
     void resolve_top_level_declarations() {
@@ -183,14 +206,13 @@ private:
     }
 
     void resolve_function_binding(tree::ExprId owner_expr, const tree::Binding& binding) {
-        const auto it = top_level_expr_bindings_.find(owner_expr.index);
-        if (it == top_level_expr_bindings_.end()) {
+        const tree::BindingId owner = top_level_expr_bindings_[owner_expr.index];
+        if (!owner.valid()) {
             Scope root;
             resolve_expr(binding.value, root, {});
 
             return;
         }
-        const tree::BindingId owner = it->second;
         Scope root;
         resolve_expr(binding.value, root, std::span<const tree::BindingId>(&owner, 1));
     }
@@ -202,9 +224,9 @@ private:
 
     std::vector<tree::BindingId> prepare_value_bindings(tree::ExprId owner_expr,
                                                         tree::PatternId pattern_id) {
-        pending_pattern_bindings_.clear();
+        std::ranges::fill(pending_pattern_bindings_, tree::BindingId{});
         std::vector<tree::BindingId> owners;
-        std::unordered_set<std::string> names;
+        std::vector<tree::NameId> names;
         collect_value_bindings(owner_expr, pattern_id, names, owners);
 
         return owners;
@@ -212,16 +234,17 @@ private:
 
     void collect_value_bindings(tree::ExprId owner_expr,
                                 tree::PatternId pattern_id,
-                                std::unordered_set<std::string>& names,
+                                std::vector<tree::NameId>& names,
                                 std::vector<tree::BindingId>& owners) {
         const tree::Pattern& pattern = arena_.get(pattern_id);
         tree::match(
             pattern.value,
             [&](const tree::VarPattern& variable) {
-                if (!names.insert(variable.name).second) {
+                if (std::ranges::find(names, variable.name) != names.end()) {
                     diag_.report(tree::Severity::Error,
                                  pattern.span,
-                                 "duplicate binder '" + variable.name + "' in pattern");
+                                 "duplicate binder '" + std::string(arena_.name(variable.name)) +
+                                     "' in pattern");
 
                     return;
                 }
@@ -229,8 +252,9 @@ private:
                                                        variable.name,
                                                        pattern.span,
                                                        owner_expr);
+                names.push_back(variable.name);
                 owners.push_back(id);
-                pending_pattern_bindings_.emplace(pattern_id.index, id);
+                pending_pattern_bindings_[pattern_id.index] = id;
             },
             [&](const tree::TuplePattern& tuple) {
                 for (const auto& field : tuple.fields) {
@@ -242,7 +266,7 @@ private:
 
     void commit_value_bindings(tree::PatternId pattern_id) {
         commit_value_pattern(pattern_id);
-        pending_pattern_bindings_.clear();
+        std::ranges::fill(pending_pattern_bindings_, tree::BindingId{});
     }
 
     void commit_value_pattern(tree::PatternId pattern_id) {
@@ -250,13 +274,12 @@ private:
         tree::match(
             pattern.value,
             [&](const tree::VarPattern&) {
-                const auto it = pending_pattern_bindings_.find(pattern_id.index);
-                if (it == pending_pattern_bindings_.end()) {
+                const tree::BindingId id = pending_pattern_bindings_[pattern_id.index];
+                if (!id.valid()) {
                     return;
                 }
-                const tree::BindingId id = it->second;
-                const std::string& name = resolution_.bindings[id.index].name;
-                top_level_[name] = id;
+                const tree::NameId name = resolution_.bindings[id.index].name;
+                top_level_[name.index] = id;
                 resolution_.pattern_binding[pattern_id.index] = id;
             },
             [&](const tree::TuplePattern& tuple) {
@@ -269,8 +292,8 @@ private:
 
     void bind_local_pattern(tree::PatternId pattern_id,
                             Scope& scope,
-                            std::unordered_set<std::string>* seen = nullptr) {
-        std::unordered_set<std::string> local_seen;
+                            std::vector<tree::NameId>* seen = nullptr) {
+        std::vector<tree::NameId> local_seen;
         if (seen == nullptr) {
             seen = &local_seen;
         }
@@ -278,16 +301,18 @@ private:
         tree::match(
             pattern.value,
             [&](const tree::VarPattern& variable) {
-                if (!seen->insert(variable.name).second) {
+                if (std::ranges::find(*seen, variable.name) != seen->end()) {
                     diag_.report(tree::Severity::Error,
                                  pattern.span,
-                                 "duplicate binder '" + variable.name + "' in pattern");
+                                 "duplicate binder '" + std::string(arena_.name(variable.name)) +
+                                     "' in pattern");
 
                     return;
                 }
                 const tree::BindingId id =
                     add_binding(tree::BindingKind::Local, variable.name, pattern.span);
-                scope.locals[variable.name] = id;
+                seen->push_back(variable.name);
+                scope.bind(variable.name, id);
                 resolution_.pattern_binding[pattern_id.index] = id;
             },
             [&](const tree::TuplePattern& tuple) {
@@ -357,37 +382,27 @@ private:
 
             return;
         }
-        const auto top_level = top_level_.find(identifier.name);
-        if (top_level == top_level_.end()) {
-            diag_.report(tree::Severity::Error,
-                         span,
-                         "undefined identifier '" + identifier.name + "'");
+        if (!identifier.name.valid() || identifier.name.index >= top_level_.size() ||
+            !top_level_[identifier.name.index].valid()) {
+            diag_.report(
+                tree::Severity::Error,
+                span,
+                "undefined identifier '" + std::string(arena_.name(identifier.name)) + "'");
 
             return;
         }
-        const tree::BindingId binding = top_level->second;
+        const tree::BindingId binding = top_level_[identifier.name.index];
         resolution_.identifier_binding[expr_id.index] = binding;
         for (const tree::BindingId owner : top_level_owners) {
-            dependency_sets_[owner.index].insert(binding.index);
+            auto& dependencies = resolution_.top_level_deps[owner.index];
+            if (std::ranges::find(dependencies, binding) == dependencies.end()) {
+                dependencies.push_back(binding);
+            }
         }
     }
 
-    void materialize_dependency_sets() {
-        resolution_.top_level_deps.clear();
-        for (auto& [owner, dependencies] : dependency_sets_) {
-            std::vector<tree::BindingId> ids;
-            ids.reserve(dependencies.size());
-            std::ranges::transform(dependencies, std::back_inserter(ids), [](uint32_t dependency) {
-                return tree::BindingId{dependency};
-            });
-            std::ranges::sort(ids, [](tree::BindingId lhs, tree::BindingId rhs) {
-                return lhs.index < rhs.index;
-            });
-            resolution_.top_level_deps.emplace(owner, std::move(ids));
-        }
-    }
-
-    std::vector<std::vector<tree::BindingId>> compute_strongly_connected_components() {
+    [[nodiscard]] std::vector<std::vector<tree::BindingId>> compute_strongly_connected_components()
+        const {
         const size_t binding_count = resolution_.bindings.size();
         std::vector<int32_t> index(binding_count, -1);
         std::vector<int32_t> lowlink(binding_count, -1);
@@ -403,9 +418,8 @@ private:
             stack.push_back(vertex);
             on_stack[vertex.index] = true;
 
-            const auto it = resolution_.top_level_deps.find(vertex.index);
-            if (it != resolution_.top_level_deps.end()) {
-                for (const tree::BindingId dependency : it->second) {
+            if (vertex.index < resolution_.top_level_deps.size()) {
+                for (const tree::BindingId dependency : resolution_.top_level_deps[vertex.index]) {
                     if (resolution_.bindings[dependency.index].kind == tree::BindingKind::Local) {
                         continue;
                     }
@@ -450,7 +464,7 @@ private:
 
     void build_component_dependency_graph(
         const std::vector<std::vector<tree::BindingId>>& components,
-        std::vector<std::unordered_set<size_t>>& dependents,
+        std::vector<std::vector<size_t>>& dependents,
         std::vector<size_t>& indegree) {
         std::vector<size_t> component_of(resolution_.bindings.size(), SIZE_MAX);
         for (size_t component = 0; component < components.size(); ++component) {
@@ -463,16 +477,17 @@ private:
         indegree.assign(components.size(), 0);
         for (size_t component = 0; component < components.size(); ++component) {
             for (const tree::BindingId binding : components[component]) {
-                const auto it = resolution_.top_level_deps.find(binding.index);
-                if (it == resolution_.top_level_deps.end()) {
+                if (binding.index >= resolution_.top_level_deps.size()) {
                     continue;
                 }
-                for (const tree::BindingId dependency : it->second) {
+                for (const tree::BindingId dependency : resolution_.top_level_deps[binding.index]) {
                     const size_t dependency_component = component_of[dependency.index];
                     if (dependency_component == component) {
                         continue;
                     }
-                    if (dependents[dependency_component].insert(component).second) {
+                    auto& outgoing = dependents[dependency_component];
+                    if (std::ranges::find(outgoing, component) == outgoing.end()) {
+                        outgoing.push_back(component);
                         ++indegree[component];
                     }
                 }
@@ -482,7 +497,7 @@ private:
 
     static std::vector<std::vector<tree::BindingId>> topological_sort_components(
         const std::vector<std::vector<tree::BindingId>>& components,
-        const std::vector<std::unordered_set<size_t>>& dependents,
+        const std::vector<std::vector<size_t>>& dependents,
         std::vector<size_t> indegree) {
         const auto component_key = [&](size_t component) {
             return components[component].front().index;
@@ -519,10 +534,9 @@ private:
     }
 
     void compute_binding_groups() {
-        materialize_dependency_sets();
         const auto components = compute_strongly_connected_components();
 
-        std::vector<std::unordered_set<size_t>> dependents;
+        std::vector<std::vector<size_t>> dependents;
         std::vector<size_t> indegree;
         build_component_dependency_graph(components, dependents, indegree);
 

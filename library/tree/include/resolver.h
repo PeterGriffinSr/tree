@@ -2,11 +2,11 @@
 
 #include <cstdint>
 #include <limits>
-#include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "ast.h"
+#include "name.h"
+#include "span.h"
 
 namespace tree {
 
@@ -31,16 +31,17 @@ enum class BindingKind : uint8_t {
 
 struct BindingInfo {
     BindingKind kind{};
-    std::string name;
+    NameId name;
     Span span;
     ExprId top_level_expr;
 };
 
 struct Resolution {
-    std::unordered_map<uint32_t, BindingId> identifier_binding;
-    std::unordered_map<uint32_t, BindingId> pattern_binding;
+    std::vector<BindingId> identifier_binding;
+    std::vector<BindingId> pattern_binding;
     std::vector<BindingInfo> bindings;
-    std::unordered_map<uint32_t, std::vector<BindingId>> top_level_deps;
+    // Indexed by BindingId. Empty entries have no dependencies.
+    std::vector<std::vector<BindingId>> top_level_deps;
     std::vector<std::vector<BindingId>> binding_groups;
 
     [[nodiscard]] const BindingInfo& get(BindingId id) const {

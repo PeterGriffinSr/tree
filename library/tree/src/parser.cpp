@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -14,6 +15,7 @@
 
 #include "ast.h"
 #include "diagnostic.h"
+#include "name.h"
 #include "span.h"
 #include "token.h"
 
@@ -130,13 +132,13 @@ private:
         std::vector<tree::ExprId> merged;
         merged.reserve(prog_.exprs.size());
 
-        std::unordered_set<std::string> closed_names;
-        std::unordered_map<std::string, tree::ExprId> group_binding;
+        std::unordered_set<tree::NameId, tree::NameIdHash> closed_names;
+        std::unordered_map<tree::NameId, tree::ExprId, tree::NameIdHash> group_binding;
 
         size_t i = 0;
 
         while (i < prog_.exprs.size()) {
-            const std::string* name = lambda_binding_name(prog_.exprs[i]);
+            const tree::NameId* name = lambda_binding_name(prog_.exprs[i]);
 
             if (name == nullptr) {
                 merged.push_back(prog_.exprs[i]);
@@ -144,17 +146,18 @@ private:
                 continue;
             }
 
-            const std::string group_name = *name;
+            const tree::NameId group_name = *name;
             const tree::Span first_span = prog_.arena.get(prog_.exprs[i]).span;
             const bool reopened = closed_names.contains(group_name);
 
             if (reopened) {
                 std::string message;
-                message.reserve(64 + (group_name.size() * 2));
+                const std::string_view group_name_text = prog_.arena.name(group_name);
+                message.reserve(64 + (group_name_text.size() * 2));
                 message += "clauses of function '";
-                message += group_name;
+                message += group_name_text;
                 message += "' must be adjacent; an earlier group for '";
-                message += group_name;
+                message += group_name_text;
                 message += "' was already closed";
 
                 diag_.report(tree::Severity::Error, first_span, std::move(message));
@@ -175,7 +178,7 @@ private:
             size_t j = i;
 
             while (j < prog_.exprs.size()) {
-                const std::string* next_name = lambda_binding_name(prog_.exprs[j]);
+                const tree::NameId* next_name = lambda_binding_name(prog_.exprs[j]);
 
                 if (next_name == nullptr || *next_name != group_name) {
                     break;
@@ -215,10 +218,10 @@ private:
 
             const tree::Span span{first_span.begin, last_span.end};
 
-            const tree::ExprId multi = prog_.arena.make_expr<tree::MultiClauseLambda>(
-                span,
-                std::optional<std::string>(group_name),
-                std::move(clauses));
+            const tree::ExprId multi =
+                prog_.arena.make_expr<tree::MultiClauseLambda>(span,
+                                                               group_name,
+                                                               std::move(clauses));
 
             const tree::PatternId lhs =
                 prog_.arena.make_pattern<tree::VarPattern>(target_span, group_name);
@@ -258,12 +261,10 @@ private:
         clauses.reserve(1 + new_clauses.size());
         clauses.push_back(tree::LambdaClause{.param = lambda.param, .body = lambda.body});
 
-        for (auto& clause : new_clauses) {
-            clauses.push_back(std::move(clause));
-        }
+        std::ranges::move(new_clauses, std::back_inserter(clauses));
 
         const tree::Span span{value_expr.span.begin, new_end_span.end};
-        const std::optional<std::string> name = lambda.name;
+        const tree::NameId name = lambda.name;
 
         const tree::ExprId new_value_id =
             prog_.arena.make_expr<tree::MultiClauseLambda>(span, name, std::move(clauses));
@@ -271,7 +272,7 @@ private:
         std::get<tree::Binding>(prog_.arena.get(existing_binding_id).value).value = new_value_id;
     }
 
-    [[nodiscard]] const std::string* lambda_binding_name(tree::ExprId id) const {
+    [[nodiscard]] const tree::NameId* lambda_binding_name(tree::ExprId id) const {
         const auto* binding = std::get_if<tree::Binding>(&prog_.arena.get(id).value);
 
         if (binding == nullptr) {
@@ -286,7 +287,7 @@ private:
 
         const auto* lambda = std::get_if<tree::Lambda>(&prog_.arena.get(binding->value).value);
 
-        if (lambda == nullptr || !lambda->name.has_value() || *lambda->name != var->name) {
+        if (lambda == nullptr || !lambda->name.valid() || lambda->name != var->name) {
             return nullptr;
         }
 
@@ -390,7 +391,7 @@ private:
         }
 
         if (const auto* id = std::get_if<tree::Identifier>(&expr.value)) {
-            if (id->name == "_") {
+            if (prog_.arena.name(id->name) == "_") {
                 return make_pattern<tree::WildcardPattern>(span);
             }
 
@@ -437,13 +438,12 @@ private:
             const tree::Expr& callee_expr = prog_.arena.get(call->callee);
 
             if (const auto* callee_id = std::get_if<tree::Identifier>(&callee_expr.value)) {
-                std::string name = callee_id->name;
+                const tree::NameId name = callee_id->name;
                 const tree::Span callee_span = callee_expr.span;
                 const tree::PatternId param = expr_to_pattern(call->arg);
                 const tree::ExprId lambda = make_expr<tree::Lambda>(span, name, param, body);
 
-                const tree::PatternId lhs =
-                    make_pattern<tree::VarPattern>(callee_span, std::move(name));
+                const tree::PatternId lhs = make_pattern<tree::VarPattern>(callee_span, name);
 
                 return make_expr<tree::Binding>(span, lhs, lambda);
             }
@@ -579,7 +579,7 @@ private:
 
             case tree::TokenType::Identifier:
                 advance();
-                return make_expr<tree::Identifier>(t.span, t.string_value);
+                return make_expr<tree::Identifier>(t.span, prog_.arena.intern_name(t.string_value));
 
             case tree::TokenType::LeftParen:
                 return parse_tuple_or_paren();
@@ -618,8 +618,8 @@ private:
 
         const tree::Span span{start.begin, close.span.end};
 
-        if (!saw_comma && fields.size() == 1 && !fields[0].name) {
-            return std::move(fields[0].value);
+        if (!saw_comma && fields.size() == 1 && !fields[0].name.valid()) {
+            return fields[0].value;
         }
 
         return make_expr<tree::TupleExpr>(span, std::move(fields));
@@ -627,19 +627,19 @@ private:
 
     tree::TupleExprField parse_tuple_field() {
         if (check(tree::TokenType::Identifier) && peek(1).type == tree::TokenType::Colon) {
-            std::string name = advance().string_value;
+            const tree::NameId name = prog_.arena.intern_name(advance().string_value);
             advance();
 
             tree::ExprId value = parse_expr();
 
             return tree::TupleExprField{
-                .name = std::optional<std::string>(std::move(name)),
+                .name = name,
                 .value = std::move(value),
             };
         }
 
         return tree::TupleExprField{
-            .name = std::nullopt,
+            .name = {},
             .value = parse_expr(),
         };
     }
@@ -659,7 +659,7 @@ private:
             prog_.arena.get(body).span.end,
         };
 
-        return make_expr<tree::Lambda>(span, std::nullopt, param, body);
+        return make_expr<tree::Lambda>(span, tree::NameId{}, param, body);
     }
 };
 

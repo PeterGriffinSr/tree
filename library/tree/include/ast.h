@@ -4,12 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "name.h"
 #include "span.h"
 
 namespace tree {
@@ -37,7 +38,7 @@ struct ExprId {
 struct WildcardPattern {};
 
 struct VarPattern {
-    std::string name;
+    NameId name;
 };
 
 struct FloatPattern {
@@ -53,7 +54,7 @@ struct BoolPattern {
 };
 
 struct TuplePatternField {
-    std::optional<std::string> name;
+    NameId name;
     PatternId pattern;
 };
 
@@ -86,11 +87,11 @@ struct BoolLiteral {
 };
 
 struct Identifier {
-    std::string name;
+    NameId name;
 };
 
 struct TupleExprField {
-    std::optional<std::string> name;
+    NameId name;
     ExprId value;
 };
 
@@ -120,7 +121,7 @@ struct BinaryExpr {
 };
 
 struct Lambda {
-    std::optional<std::string> name;
+    NameId name;
     PatternId param;
     ExprId body;
 };
@@ -131,7 +132,7 @@ struct LambdaClause {
 };
 
 struct MultiClauseLambda {
-    std::optional<std::string> name;
+    NameId name;
     std::vector<LambdaClause> clauses;
 };
 
@@ -213,12 +214,29 @@ public:
         patterns_.reserve(pattern_hint);
     }
 
+    [[nodiscard]] NameId intern_name(std::string_view name) {
+        return names_.intern(name);
+    }
+
+    [[nodiscard]] std::string_view name(NameId id) const noexcept {
+        return names_.get(id);
+    }
+
+    [[nodiscard]] const NameInterner& names() const noexcept {
+        return names_;
+    }
+
+    void copy_names_from(const Arena& other) {
+        names_ = other.names_;
+    }
+
     ExprId clone(const Arena& src, ExprId id);
     PatternId clone(const Arena& src, PatternId id);
 
 private:
     std::vector<Expr> exprs_;
     std::vector<Pattern> patterns_;
+    NameInterner names_;
 };
 
 struct Program {
