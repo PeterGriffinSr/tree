@@ -40,7 +40,6 @@ struct Resolution {
     std::vector<BindingId> identifier_binding;
     std::vector<BindingId> pattern_binding;
     std::vector<BindingInfo> bindings;
-    // Indexed by BindingId. Empty entries have no dependencies.
     std::vector<std::vector<BindingId>> top_level_deps;
     std::vector<std::vector<BindingId>> binding_groups;
 

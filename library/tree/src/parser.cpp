@@ -128,6 +128,57 @@ private:
         return idx < tokens_.size() ? tokens_[idx] : tokens_.back();
     }
 
+    void report_reopened_group_error(tree::NameId group_name, tree::Span first_span) {
+        std::string message;
+        const std::string_view group_name_text = prog_.arena.name(group_name);
+        message.reserve(64 + (group_name_text.size() * 2));
+        message += "clauses of function '";
+        message += group_name_text;
+        message += "' must be adjacent; an earlier group for '";
+        message += group_name_text;
+        message += "' was already closed";
+
+        diag_.report(tree::Severity::Error, first_span, std::move(message));
+    }
+
+    tree::Span group_target_span(tree::ExprId first_expr, tree::Span first_span) {
+        const auto& binding = std::get<tree::Binding>(prog_.arena.get(first_expr).value);
+
+        if (!binding.target.valid()) {
+            return first_span;
+        }
+
+        return prog_.arena.get(binding.target).span;
+    }
+
+    size_t collect_clause_group(size_t i,
+                                tree::NameId group_name,
+                                std::vector<tree::LambdaClause>& clauses,
+                                tree::Span& last_span) {
+        size_t j = i;
+
+        while (j < prog_.exprs.size()) {
+            const tree::NameId* next_name = lambda_binding_name(prog_.exprs[j]);
+
+            if (next_name == nullptr || *next_name != group_name) {
+                break;
+            }
+
+            const auto& binding = std::get<tree::Binding>(prog_.arena.get(prog_.exprs[j]).value);
+            const auto& lambda = std::get<tree::Lambda>(prog_.arena.get(binding.value).value);
+
+            clauses.push_back(tree::LambdaClause{
+                .param = lambda.param,
+                .body = lambda.body,
+            });
+
+            last_span = prog_.arena.get(prog_.exprs[j]).span;
+            ++j;
+        }
+
+        return j;
+    }
+
     void merge_clauses() {
         std::vector<tree::ExprId> merged;
         merged.reserve(prog_.exprs.size());
@@ -151,52 +202,14 @@ private:
             const bool reopened = closed_names.contains(group_name);
 
             if (reopened) {
-                std::string message;
-                const std::string_view group_name_text = prog_.arena.name(group_name);
-                message.reserve(64 + (group_name_text.size() * 2));
-                message += "clauses of function '";
-                message += group_name_text;
-                message += "' must be adjacent; an earlier group for '";
-                message += group_name_text;
-                message += "' was already closed";
-
-                diag_.report(tree::Severity::Error, first_span, std::move(message));
+                report_reopened_group_error(group_name, first_span);
             }
 
             std::vector<tree::LambdaClause> clauses;
-
             tree::Span last_span = first_span;
+            const tree::Span target_span = group_target_span(prog_.exprs[i], first_span);
 
-            const tree::Span target_span =
-                std::get<tree::Binding>(prog_.arena.get(prog_.exprs[i]).value).target.valid()
-                    ? prog_.arena
-                          .get(
-                              std::get<tree::Binding>(prog_.arena.get(prog_.exprs[i]).value).target)
-                          .span
-                    : first_span;
-
-            size_t j = i;
-
-            while (j < prog_.exprs.size()) {
-                const tree::NameId* next_name = lambda_binding_name(prog_.exprs[j]);
-
-                if (next_name == nullptr || *next_name != group_name) {
-                    break;
-                }
-
-                const auto& binding =
-                    std::get<tree::Binding>(prog_.arena.get(prog_.exprs[j]).value);
-
-                const auto& lambda = std::get<tree::Lambda>(prog_.arena.get(binding.value).value);
-
-                clauses.push_back(tree::LambdaClause{
-                    .param = lambda.param,
-                    .body = lambda.body,
-                });
-
-                last_span = prog_.arena.get(prog_.exprs[j]).span;
-                ++j;
-            }
+            const size_t j = collect_clause_group(i, group_name, clauses, last_span);
 
             closed_names.insert(group_name);
 
