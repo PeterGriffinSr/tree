@@ -19,6 +19,6 @@
  (name tree)
  (synopsis "Tree is a tuple-forward programming language")
  (description "Tree is a tuple-forward programming language")
- (depends ocaml)
+ (depends ocaml ocamllex menhir)
  (tags
   (interpreter tuples)))

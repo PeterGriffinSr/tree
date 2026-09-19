@@ -1,7 +1,6 @@
 # Tree
 
-[![Cpp Standard](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.wikipedia.org/wiki/C%2B%2B20)
-[![Tests status](https://img.shields.io/github/actions/workflow/status/TreeLanguage/Tree/ci.yml?branch=main&label=test)](https://github.com/TreeLanguage/Tree/actions/workflows/ci.yml)
+[![Build status](https://img.shields.io/github/actions/workflow/status/TreeLanguage/Tree/ci.yml?branch=OCaml&label=Build)](https://github.com/TreeLanguage/Tree/actions/workflows/ci.yml)
 
 ## Building from source
 
