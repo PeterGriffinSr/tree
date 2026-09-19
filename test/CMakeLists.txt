@@ -3,6 +3,8 @@ add_executable(tests
     unit/name_test.cpp
     unit/parser_test.cpp
     unit/resolver_test.cpp
+    unit/type_test.cpp
+    unit/infer_test.cpp
     main.cpp)
 
 target_link_libraries(tests PRIVATE treelib)

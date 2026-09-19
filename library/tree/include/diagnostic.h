@@ -28,6 +28,13 @@ class DiagnosticEngine {
 public:
     DiagnosticEngine(std::string filename, std::string source);
 
+    DiagnosticEngine(const DiagnosticEngine&) = delete;
+    DiagnosticEngine& operator=(const DiagnosticEngine&) = delete;
+
+    DiagnosticEngine(DiagnosticEngine&& other) noexcept;
+    DiagnosticEngine& operator=(DiagnosticEngine&& other) noexcept;
+    ~DiagnosticEngine() = default;
+
     Diagnostic& report(Severity severity, Span span, std::string message);
 
     [[nodiscard]] bool has_errors() const noexcept;
@@ -41,6 +48,8 @@ public:
     void print_all(std::ostream& os) const;
 
 private:
+    void compute_lines();
+
     [[nodiscard]] std::string_view line_text(int line_number) const;
 
     void print_one(std::ostream& os, const Diagnostic& diag) const;

@@ -12,10 +12,8 @@ std::string_view to_string(Severity severity) noexcept {
     switch (severity) {
         case Severity::Error:
             return "error";
-
         case Severity::Warning:
             return "warning";
-
         default:
             return "unknown";
     }
@@ -24,6 +22,37 @@ std::string_view to_string(Severity severity) noexcept {
 DiagnosticEngine::DiagnosticEngine(std::string filename, std::string source)
     : filename_(std::move(filename))
     , source_(std::move(source)) {
+    compute_lines();
+}
+
+DiagnosticEngine::DiagnosticEngine(DiagnosticEngine&& other) noexcept
+    : filename_(std::move(other.filename_))
+    , source_(std::move(other.source_))
+    , diagnostics_(std::move(other.diagnostics_)) {
+    compute_lines();
+
+    other.lines_.clear();
+}
+
+DiagnosticEngine& DiagnosticEngine::operator=(DiagnosticEngine&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+
+    filename_ = std::move(other.filename_);
+    source_ = std::move(other.source_);
+    diagnostics_ = std::move(other.diagnostics_);
+
+    compute_lines();
+
+    other.lines_.clear();
+
+    return *this;
+}
+
+void DiagnosticEngine::compute_lines() {
+    lines_.clear();
+
     std::string_view remaining = source_;
 
     while (true) {

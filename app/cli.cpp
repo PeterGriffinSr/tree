@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "diagnostic.h"
+#include "infer.h"
 #include "lexer.h"
 #include "parser.h"
 #include "resolver.h"
@@ -79,7 +80,8 @@ int run_file(const std::filesystem::path& path) {
 
     const auto tokens = tree::lexer(source, diagnostics);
     const auto ast = tree::parse(tokens, diagnostics);
-    [[maybe_unused]] const auto resolved = tree::resolve(ast, diagnostics);
+    const auto resolved = tree::resolve(ast, diagnostics);
+    [[maybe_unused]] const auto typed = tree::infer(ast, resolved, diagnostics);
 
     if (diagnostics.has_errors()) {
         diagnostics.print_all(std::cerr);

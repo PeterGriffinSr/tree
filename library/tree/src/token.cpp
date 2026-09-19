@@ -44,7 +44,7 @@ std::string_view to_string(TokenType type) noexcept {
         case TokenType::Eof:
             return "Eof";
         default:
-            return "Unknown";
+            return "unknown";
     }
 }
 }  // namespace tree

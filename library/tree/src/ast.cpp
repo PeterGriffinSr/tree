@@ -1,6 +1,7 @@
 #include "ast.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <iterator>
 
@@ -258,6 +259,7 @@ void print_expr(const tree::Arena& arena,
 namespace tree {
 
 PatternId Arena::clone(const Arena& src, PatternId id) {
+    assert(&src != this && "Arena::clone: src and destination arena must differ");
     const Pattern& p = src.get(id);
 
     return match(
@@ -292,6 +294,7 @@ PatternId Arena::clone(const Arena& src, PatternId id) {
 }
 
 ExprId Arena::clone(const Arena& src, ExprId id) {
+    assert(&src != this && "Arena::clone: src and destination arena must differ");
     const Expr& e = src.get(id);
 
     return match(

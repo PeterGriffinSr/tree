@@ -1,4 +1,6 @@
 add_library(treelib STATIC
+    src/infer.cpp
+    src/type.cpp
     src/resolver.cpp
     src/ast.cpp
     src/diagnostic.cpp
