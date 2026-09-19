@@ -1,10 +1,10 @@
-name: Test
+name: Build
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "OCaml" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "OCaml" ]
 
 jobs:
   build:
@@ -21,11 +21,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Set-up OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5
 
-      - name: Build
-        run: cmake --build build --config Release --parallel
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -C Release
+      - run: opam install . --deps-only
+      - run: opam exec -- dune build

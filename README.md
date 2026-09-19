@@ -7,15 +7,13 @@
 
 ### Prerequisites
 
-- A C++ compiler with C++20 (or later) support
-- CMake (>= 3.16)
-- Make (or another CMake-supported generator)
+- An OCaml compiler
+- Dune (>= 3.22)
 
 ### Build
 
 ```sh
-cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+dune build
 ```
 
 ### Install
@@ -27,20 +25,5 @@ cmake --install build
 You can customize the install location with `--prefix`:
 
 ```sh
-cmake --install build --prefix /usr/local
-```
-
-### For developers
-
-If you're working on Tree itself, build with debug symbols and no optimizations:
-
-```sh
-cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --config Debug
-```
-
-Run the test suite with:
-
-```sh
-ctest --test-dir build --output-on-failure -C Debug
+dune install --prefix /usr/local
 ```
